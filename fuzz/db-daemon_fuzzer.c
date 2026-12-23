@@ -125,6 +125,8 @@ int pselect(int nfds, fd_set *readfds, fd_set *writefds,
 };
 
 int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+	int ret;
+
 	fuzz_data = Data;
 	fuzz_size = Size;
 	fuzz_offset = 0;
@@ -134,12 +136,43 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
 	d.remote_name = "test";
 	d.db = qubesdb_init(write_client_buffered);
 	d.vchan = (libvchan_t *) 1; // any not-null pointer is needed
+	/*
+	 * init_vchan() sets this for the real daemon (db-daemon.c); a plain
+	 * memset leaves type = 0 = QDB_CMD_READ, which is not
+	 * QDB_INVALID_CMD, so handle_vchan_data would take the
+	 * pending-header branch on the very first call, process a garbage
+	 * zeroed header, return 0 and stop - swallowing every input (this
+	 * is what capped the old harness at ~15 lines of coverage).
+	 */
+	d.vchan_pending_hdr.type = QDB_INVALID_CMD;
+	/* init_vchan() also allocates the vchan write buffer for the real
+	 * daemon (db-daemon.c); without it write_vchan_or_client(NULL)
+	 * dereferences a NULL queue on the first vchan write. */
+	d.vchan_buffer = buffer_create();
 
-	while (fuzz_size && handle_vchan_data(&d) ) ;
+	/*
+	 * handle_vchan_data returns:
+	 *   1 - message handled, keep processing;
+	 *   2 - header or data not yet complete, wait for more vchan data;
+	 *   0 - fatal error, disconnect.
+	 * Once the fuzz input is exhausted no more data can ever arrive, so a
+	 * "wait for more" answer means no further progress is possible:
+	 * continuing the loop would spin forever (the old
+	 * `while (fuzz_size && handle_vchan_data(&d))` livelocked on exactly
+	 * that, because fuzz_size stays unchanged in the pending-header
+	 * state). Stop on anything but a fully handled message.
+	 */
+	while (fuzz_size) {
+		ret = handle_vchan_data(&d);
+		if (ret != 1)
+			break;
+	}
 
+	buffer_free(d.vchan_buffer);
 	qubesdb_destroy(d.db);
 
 	return 0;
 };
+
 
 
