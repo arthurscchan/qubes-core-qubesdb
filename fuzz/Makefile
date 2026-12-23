@@ -4,13 +4,21 @@ CFLAGS += -I../daemon
 CFLAGS += -I../include
 CFLAGS += -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION=1
 
-all: db-daemon_fuzzer_seed_corpus.zip db-daemon_fuzzer
+all: db-daemon_fuzzer_seed_corpus.zip db-daemon_fuzzer db-client_fuzzer_seed_corpus.zip db-client_fuzzer
 
 db-daemon_fuzzer: buffer.o db-cmds.o db-core.o db-daemon.o db-daemon_fuzzer.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIB_FUZZING_ENGINE)
 
+db-client_fuzzer: buffer.o db-cmds.o db-core.o db-daemon.o db-client_fuzzer.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIB_FUZZING_ENGINE)
+
+db-client_fuzzer_seed_corpus.zip: gen-client-seed-corpus.py
+	python3 gen-client-seed-corpus.py seed-corpus-client
+	zip -q -r $@ seed-corpus-client
+
 db-daemon_fuzzer_seed_corpus.zip: seed-corpus/*
 	zip -q -r $@ seed-corpus
+
 
 buffer.o: ../daemon/buffer.c
 	$(CC) $(CFLAGS) -o $@ -c $^
